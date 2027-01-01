@@ -1,0 +1,9 @@
+{
+  "private": true,
+  "name": "qg-control",
+  "version": "0.1.0",
+  "description": "QG CONTROL 2027 roadmap",
+  "dependencies": {
+    "@neondatabase/serverless": "^1.0.2"
+  }
+}
