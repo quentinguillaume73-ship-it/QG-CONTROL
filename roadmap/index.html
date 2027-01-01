@@ -14,7 +14,7 @@
 <body><main class="shell">
 <header class="top"><div class="brand"><span class="mark">QG</span><span>QG CONTROL <small> / 2027</small></span></div><small>BUILD · FINISH · LAUNCH</small></header>
 <p class="eyebrow">Centre de commandement annuel</p><h1>QG <span>2027</span><br>ROADMAP</h1><p class="intro">Une seule feuille de route, trois vues de pilotage. Le même contenu sert au suivi numérique et aux affiches imprimables.</p>
-<div class="actions"><button class="btn primary" onclick="window.print()">Imprimer / PDF</button><button class="btn" onclick="exportData()">Exporter le suivi</button><button class="btn" onclick="resetChecks()">Réinitialiser les cases</button></div>
+<div class="actions"><button class="btn primary" onclick="window.print()">Imprimer / PDF</button><button class="btn" onclick="exportData()">Exporter le suivi</button><button class="btn" onclick="resetChecks()">Réinitialiser les cases</button></div><p id="syncStatus" class="muted" aria-live="polite">Connexion à Neon…</p>
 <nav class="tabs" aria-label="Vues du pilotage"><button class="tab" data-view="annual" aria-selected="true">01 · Roadmap annuelle</button><button class="tab" data-view="project" aria-selected="false">02 · Projet actif</button><button class="tab" data-view="daily" aria-selected="false">03 · Daily check-in</button></nav>
 <section id="annual" class="view active"><div class="grid">
 <article class="card span8"><div class="kicker">Vue globale · 2027</div><h2>Les 7 jalons de l'année</h2><div class="project-list" id="projectList"></div></article>
@@ -48,19 +48,67 @@ const KEY="qg2027-control-v01";
 let state={};
 try{state=JSON.parse(localStorage.getItem(KEY)||"{}")}catch(e){state={}}
 function save(){localStorage.setItem(KEY,JSON.stringify(state))}
+async function syncState(){
+  try{
+    const response=await fetch("/api/roadmap",{credentials:"same-origin",cache:"no-store"});
+    if(!response.ok) throw new Error("API "+response.status);
+    const data=await response.json();
+    const remote=(data.state||[]).find(row=>row.state_key==="roadmap-ui");
+    if(remote&&remote.payload&&typeof remote.payload==="object"){
+      state={...state,...remote.payload};
+      save();
+      render();
+    }
+    const latest=(data.checkins||[])[0];
+    if(latest){
+      document.getElementById("today").value=latest.checkin_date;
+      document.getElementById("progressNote").value=latest.progress||"";
+      document.getElementById("blockerNote").value=latest.blockers||"";
+      document.getElementById("nextNote").value=latest.next_priority||"";
+    }
+    document.getElementById("syncStatus").textContent="Synchronisé avec Neon · "+new Date().toLocaleTimeString("fr-FR");
+  }catch(error){
+    document.getElementById("syncStatus").textContent="Synchronisation indisponible : "+error.message;
+  }
+}
+async function persistState(){
+  save();
+  try{
+    const response=await fetch("/api/roadmap",{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify({type:"state",state_key:"roadmap-ui",payload:state})});
+    if(!response.ok) throw new Error("API "+response.status);
+    document.getElementById("syncStatus").textContent="Sauvegardé dans Neon · "+new Date().toLocaleTimeString("fr-FR");
+  }catch(error){
+    document.getElementById("syncStatus").textContent="Sauvegarde en ligne échouée ; copie locale conservée.";
+  }
+}
 function render(){
 document.getElementById("projectList").innerHTML=projects.map((p,i)=>'<div class="project"><div class="num">'+p[0]+'</div><div><h3>'+p[1]+'</h3><p>'+p[2]+'</p></div><div class="date">'+p[3]+'<br><span class="pill '+(i===0?"active":"")+'">'+p[4]+'</span></div></div>').join("");
 document.getElementById("doneTasks").innerHTML=done.map((t,i)=>'<div class="task"><input type="checkbox" checked disabled><label>'+t+'<small>Élément documenté · pas une validation de livraison</small></label></div>').join("");
 document.getElementById("todoTasks").innerHTML=todo.map((t,i)=>'<div class="task"><input type="checkbox" data-task="'+i+'" '+(state.tasks&&state.tasks[i]?"checked":"")+'><label>'+t+'</label></div>').join("");
-document.querySelectorAll("[data-task]").forEach(el=>el.addEventListener("change",()=>{state.tasks=state.tasks||{};state.tasks[el.dataset.task]=el.checked;save();updateCounts()}));
+document.querySelectorAll("[data-task]").forEach(el=>el.addEventListener("change",()=>{state.tasks=state.tasks||{};state.tasks[el.dataset.task]=el.checked;persistState();updateCounts()}));
 document.getElementById("today").value=state.date||new Date().toISOString().slice(0,10);
 document.getElementById("progressNote").value=state.progress||"";document.getElementById("blockerNote").value=state.blockers||"";document.getElementById("nextNote").value=state.next||"";
 updateCounts();
 }
 function updateCounts(){const n=todo.filter((_,i)=>state.tasks&&state.tasks[i]).length;document.getElementById("taskCount").textContent=n+"/"+todo.length;document.getElementById("annualProgressText").textContent=(state.milestones||[]).length+" / 7 jalons validés";document.getElementById("annualProgress").style.width=((state.milestones||[]).length/7*100)+"%"}
 document.querySelectorAll(".tab").forEach(b=>b.addEventListener("click",()=>{document.querySelectorAll(".tab").forEach(x=>x.setAttribute("aria-selected","false"));document.querySelectorAll(".view").forEach(x=>x.classList.remove("active"));b.setAttribute("aria-selected","true");document.getElementById(b.dataset.view).classList.add("active")}));
-function saveDaily(){state.date=document.getElementById("today").value;state.progress=document.getElementById("progressNote").value;state.blockers=document.getElementById("blockerNote").value;state.next=document.getElementById("nextNote").value;save();document.getElementById("saveStatus").textContent="Point enregistré sur cet appareil."}
+async function saveDaily(){
+  const date=document.getElementById("today").value;
+  const progress=document.getElementById("progressNote").value;
+  const blockers=document.getElementById("blockerNote").value;
+  const next_priority=document.getElementById("nextNote").value;
+  state.date=date;state.progress=progress;state.blockers=blockers;state.next=next_priority;
+  await persistState();
+  try{
+    const response=await fetch("/api/roadmap",{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify({type:"checkin",date,progress,blockers,next_priority})});
+    if(!response.ok) throw new Error("API "+response.status);
+    document.getElementById("saveStatus").textContent="Point enregistré dans Neon. Il sera disponible sur tes autres appareils.";
+  }catch(error){
+    document.getElementById("saveStatus").textContent="Point conservé localement, mais sauvegarde Neon non confirmée.";
+  }
+}
 function exportData(){const blob=new Blob([JSON.stringify({projects,done,todo,state},null,2)],{type:"application/json"});const a=document.createElement("a");a.href=URL.createObjectURL(blob);a.download="qg-2027-suivi.json";a.click();URL.revokeObjectURL(a.href)}
-function resetChecks(){if(confirm("Réinitialiser les cases des tâches à vérifier ?")){state.tasks={};save();render()}}
+function resetChecks(){if(confirm("Réinitialiser les cases des tâches à vérifier ?")){state.tasks={};persistState();render()}}
 render();
+syncState();
 </script></body></html>
