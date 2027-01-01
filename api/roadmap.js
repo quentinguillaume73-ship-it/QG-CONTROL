@@ -1,7 +1,5 @@
 import { neon } from "@neondatabase/serverless";
 
-const PREVIEW_ONLY = process.env.VERCEL_ENV === "preview";
-
 function json(res, status, data) {
   res.status(status).setHeader("Content-Type", "application/json; charset=utf-8");
   res.setHeader("Cache-Control", "no-store");
@@ -9,7 +7,6 @@ function json(res, status, data) {
 }
 
 export default async function handler(req, res) {
-  if (!PREVIEW_ONLY) return json(res, 404, { error: "Preview only" });
   if (!process.env.QG_CONTROL_2027_POSTGRES_URL) {
     return json(res, 503, { error: "Database connection is not configured" });
   }
